@@ -83,9 +83,9 @@ export default function Login() {
             <p className="text-sm text-muted-foreground">
               Don't have an account?{" "}
               <Link href="/register">
-                <a className="text-primary hover:underline" data-testid="link-register">
+                <span className="text-primary hover:underline cursor-pointer" data-testid="link-register">
                   Register here
-                </a>
+                </span>
               </Link>
             </p>
           </div>

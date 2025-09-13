@@ -11,6 +11,8 @@ import Animals from "@/pages/animals";
 import AnimalDetail from "@/pages/animal-detail";
 import Treatments from "@/pages/treatments";
 import Drugs from "@/pages/drugs";
+import ResidueMonitor from "@/pages/residue-monitor";
+import Compliance from "@/pages/compliance";
 import NotFound from "@/pages/not-found";
 
 function AppRouter() {
@@ -38,6 +40,8 @@ function AppRouter() {
       <Route path="/animals" component={Animals} />
       <Route path="/treatments" component={Treatments} />
       <Route path="/drugs" component={Drugs} />
+      <Route path="/residue" component={ResidueMonitor} />
+      <Route path="/compliance" component={Compliance} />
       <Route path="/">
         {user ? <Redirect to="/dashboard" /> : <Redirect to="/login" />}
       </Route>

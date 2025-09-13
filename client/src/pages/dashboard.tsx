@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Navbar } from "@/components/layout/navbar";
 import { ProtectedRoute } from "@/components/protected-route";
@@ -88,22 +89,26 @@ export default function Dashboard() {
                       <i className="fas fa-plus mr-2"></i>
                       New Treatment
                     </Button>
-                    <Button
-                      variant="outline"
-                      className="bg-white/20 backdrop-blur border-white/30 text-white hover:bg-white/30"
-                      data-testid="button-residue-monitoring"
-                    >
-                      <i className="fas fa-microscope mr-2"></i>
-                      Residue Monitor
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="bg-white/20 backdrop-blur border-white/30 text-white hover:bg-white/30"
-                      data-testid="button-compliance-report"
-                    >
-                      <i className="fas fa-clipboard-check mr-2"></i>
-                      Compliance Report
-                    </Button>
+                    <Link href="/residue">
+                      <Button
+                        variant="outline"
+                        className="bg-white/20 backdrop-blur border-white/30 text-white hover:bg-white/30"
+                        data-testid="button-residue-monitoring"
+                      >
+                        <i className="fas fa-microscope mr-2"></i>
+                        Residue Monitor
+                      </Button>
+                    </Link>
+                    <Link href="/compliance">
+                      <Button
+                        variant="outline"
+                        className="bg-white/20 backdrop-blur border-white/30 text-white hover:bg-white/30"
+                        data-testid="button-compliance-report"
+                      >
+                        <i className="fas fa-clipboard-check mr-2"></i>
+                        Compliance Report
+                      </Button>
+                    </Link>
                   </>
                 )}
               </div>

@@ -39,27 +39,27 @@ export function Sidebar() {
       {/* Enhanced Navigation Menu */}
       <nav className="flex-1 p-4 space-y-2">
         {navigation.map((item) => (
-          <Link key={item.name} href={item.href}>
-            <a
-              className={`flex items-center space-x-3 px-4 py-3 rounded-xl transition-all duration-200 group ${
-                isActive(item.href)
-                  ? "bg-gradient-to-r from-primary to-secondary text-white shadow-lg transform scale-105"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground hover:transform hover:scale-105"
-              }`}
-              data-testid={`nav-${item.name.toLowerCase().replace(' ', '-')}`}
-            >
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                isActive(item.href) 
-                  ? "bg-white/20" 
-                  : "bg-muted group-hover:bg-primary/20"
-              }`}>
-                <i className={`${item.icon} ${isActive(item.href) ? "text-white" : item.color}`}></i>
-              </div>
-              <span className="font-medium">{item.name}</span>
-              {isActive(item.href) && (
-                <div className="ml-auto w-2 h-2 bg-white rounded-full animate-pulse"></div>
-              )}
-            </a>
+          <Link 
+            key={item.name} 
+            href={item.href}
+            className={`flex items-center space-x-3 px-4 py-3 rounded-xl transition-all duration-200 group ${
+              isActive(item.href)
+                ? "bg-gradient-to-r from-primary to-secondary text-white shadow-lg transform scale-105"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground hover:transform hover:scale-105"
+            }`}
+            data-testid={`nav-${item.name.toLowerCase().replace(' ', '-')}`}
+          >
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+              isActive(item.href) 
+                ? "bg-white/20" 
+                : "bg-muted group-hover:bg-primary/20"
+            }`}>
+              <i className={`${item.icon} ${isActive(item.href) ? "text-white" : item.color}`}></i>
+            </div>
+            <span className="font-medium">{item.name}</span>
+            {isActive(item.href) && (
+              <div className="ml-auto w-2 h-2 bg-white rounded-full animate-pulse"></div>
+            )}
           </Link>
         ))}
       </nav>
