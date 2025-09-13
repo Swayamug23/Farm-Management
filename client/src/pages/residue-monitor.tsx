@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Sidebar } from "@/components/layout/sidebar";
 import { ProtectedRoute } from "@/components/protected-route";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,31 +9,51 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { ResidueTestWithRelations } from "@shared/schema";
 import farmHeroImage from "@assets/generated_images/Farm_landscape_hero_image_98045f7b.png";
 
-// Mock data for residue monitoring
-const mockResidueData = {
-  milkTests: [
-    { id: 1, animalId: "COW-001", testDate: "2024-01-15", antibiotic: "Penicillin", result: "PASS", mrlLimit: 4, detectedLevel: 0.2 },
-    { id: 2, animalId: "COW-003", testDate: "2024-01-14", antibiotic: "Tetracycline", result: "WARNING", mrlLimit: 100, detectedLevel: 85 },
-    { id: 3, animalId: "COW-007", testDate: "2024-01-13", antibiotic: "Streptomycin", result: "PASS", mrlLimit: 200, detectedLevel: 15 },
-  ],
-  meatTests: [
-    { id: 4, animalId: "BEEF-001", testDate: "2024-01-10", antibiotic: "Oxytetracycline", result: "PASS", mrlLimit: 600, detectedLevel: 120 },
-    { id: 5, animalId: "BEEF-002", testDate: "2024-01-09", antibiotic: "Chloramphenicol", result: "FAIL", mrlLimit: 0.3, detectedLevel: 0.8 },
-  ],
-  complianceStats: {
-    milkCompliance: 95.2,
-    meatCompliance: 87.5,
-    totalTests: 156,
-    passedTests: 142,
-    warningTests: 8,
-    failedTests: 6,
-  }
-};
+interface ResidueStats {
+  milkCompliance: number;
+  meatCompliance: number;
+  totalTests: number;
+  passedTests: number;
+  warningTests: number;
+  failedTests: number;
+}
 
 export default function ResidueMonitor() {
   const [activeTab, setActiveTab] = useState("overview");
+
+  // Fetch residue tests and stats
+  const { data: residueTests = [], isLoading: testsLoading } = useQuery<ResidueTestWithRelations[]>({
+    queryKey: ["/api/residue-tests"],
+  });
+
+  const { data: residueStats, isLoading: statsLoading } = useQuery<ResidueStats>({
+    queryKey: ["/api/residue-stats"],
+  });
+
+  // Filter tests by type
+  const milkTests = residueTests.filter(test => test.testType === 'MILK');
+  const meatTests = residueTests.filter(test => test.testType === 'MEAT');
+
+  if (testsLoading || statsLoading) {
+    return (
+      <ProtectedRoute>
+        <div className="flex h-screen">
+          <Sidebar />
+          <main className="flex-1 flex items-center justify-center">
+            <div className="text-center">
+              <div className="w-16 h-16 farm-gradient rounded-xl flex items-center justify-center mx-auto mb-4">
+                <i className="fas fa-microscope text-white text-2xl animate-pulse"></i>
+              </div>
+              <p className="text-muted-foreground">Loading residue monitoring data...</p>
+            </div>
+          </main>
+        </div>
+      </ProtectedRoute>
+    );
+  }
 
   const getResultBadge = (result: string) => {
     switch (result) {
@@ -79,11 +100,11 @@ export default function ResidueMonitor() {
 
           <div className="flex-1 overflow-auto p-6 bg-gradient-to-br from-background to-muted/30">
             {/* Critical Alerts */}
-            {mockResidueData.complianceStats.failedTests > 0 && (
+            {residueStats && residueStats.failedTests > 0 && (
               <Alert className="mb-6 border-alert-red bg-alert-red/10">
                 <i className="fas fa-exclamation-triangle text-alert-red"></i>
                 <AlertDescription className="ml-2">
-                  <strong>{mockResidueData.complianceStats.failedTests} samples</strong> failed MRL compliance testing. 
+                  <strong>{residueStats.failedTests} samples</strong> failed MRL compliance testing. 
                   Immediate action required to prevent market release.
                 </AlertDescription>
               </Alert>
@@ -96,10 +117,10 @@ export default function ResidueMonitor() {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-muted-foreground text-sm font-medium">Milk MRL Compliance</p>
-                      <p className={`text-3xl font-bold ${getComplianceColor(mockResidueData.complianceStats.milkCompliance)}`}>
-                        {mockResidueData.complianceStats.milkCompliance}%
+                      <p className={`text-3xl font-bold ${getComplianceColor(residueStats?.milkCompliance || 0)}`}>
+                        {residueStats?.milkCompliance.toFixed(1) || 0}%
                       </p>
-                      <Progress value={mockResidueData.complianceStats.milkCompliance} className="mt-2 h-2" />
+                      <Progress value={residueStats?.milkCompliance || 0} className="mt-2 h-2" />
                     </div>
                     <div className="w-16 h-16 bg-gradient-to-br from-primary to-accent rounded-xl flex items-center justify-center shadow-lg">
                       <i className="fas fa-glass-whiskey text-white text-2xl"></i>
@@ -113,10 +134,10 @@ export default function ResidueMonitor() {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-muted-foreground text-sm font-medium">Meat MRL Compliance</p>
-                      <p className={`text-3xl font-bold ${getComplianceColor(mockResidueData.complianceStats.meatCompliance)}`}>
-                        {mockResidueData.complianceStats.meatCompliance}%
+                      <p className={`text-3xl font-bold ${getComplianceColor(residueStats?.meatCompliance || 0)}`}>
+                        {residueStats?.meatCompliance.toFixed(1) || 0}%
                       </p>
-                      <Progress value={mockResidueData.complianceStats.meatCompliance} className="mt-2 h-2" />
+                      <Progress value={residueStats?.meatCompliance || 0} className="mt-2 h-2" />
                     </div>
                     <div className="w-16 h-16 bg-gradient-to-br from-chart-3 to-chart-4 rounded-xl flex items-center justify-center shadow-lg">
                       <i className="fas fa-cut text-white text-2xl"></i>
@@ -131,7 +152,7 @@ export default function ResidueMonitor() {
                     <div>
                       <p className="text-muted-foreground text-sm font-medium">Total Tests</p>
                       <p className="text-3xl font-bold text-foreground">
-                        {mockResidueData.complianceStats.totalTests}
+                        {residueStats?.totalTests || 0}
                       </p>
                       <p className="text-xs text-muted-foreground mt-1">This month</p>
                     </div>
@@ -148,7 +169,7 @@ export default function ResidueMonitor() {
                     <div>
                       <p className="text-muted-foreground text-sm font-medium">Failed Tests</p>
                       <p className="text-3xl font-bold text-alert-red">
-                        {mockResidueData.complianceStats.failedTests}
+                        {residueStats?.failedTests || 0}
                       </p>
                       <p className="text-xs text-muted-foreground mt-1">Require action</p>
                     </div>
@@ -183,9 +204,9 @@ export default function ResidueMonitor() {
                           <i className="fas fa-check-circle text-success-green text-xl"></i>
                           <h3 className="font-semibold text-success-green">Passed Tests</h3>
                         </div>
-                        <p className="text-2xl font-bold">{mockResidueData.complianceStats.passedTests}</p>
+                        <p className="text-2xl font-bold">{residueStats?.passedTests || 0}</p>
                         <p className="text-sm text-muted-foreground">
-                          {((mockResidueData.complianceStats.passedTests / mockResidueData.complianceStats.totalTests) * 100).toFixed(1)}% of total
+                          {residueStats?.totalTests ? ((residueStats.passedTests / residueStats.totalTests) * 100).toFixed(1) : 0}% of total
                         </p>
                       </div>
 
@@ -194,7 +215,7 @@ export default function ResidueMonitor() {
                           <i className="fas fa-exclamation-triangle text-warning-orange text-xl"></i>
                           <h3 className="font-semibold text-warning-orange">Warning Tests</h3>
                         </div>
-                        <p className="text-2xl font-bold">{mockResidueData.complianceStats.warningTests}</p>
+                        <p className="text-2xl font-bold">{residueStats?.warningTests || 0}</p>
                         <p className="text-sm text-muted-foreground">Near MRL limits</p>
                       </div>
 
@@ -203,7 +224,7 @@ export default function ResidueMonitor() {
                           <i className="fas fa-times-circle text-alert-red text-xl"></i>
                           <h3 className="font-semibold text-alert-red">Failed Tests</h3>
                         </div>
-                        <p className="text-2xl font-bold">{mockResidueData.complianceStats.failedTests}</p>
+                        <p className="text-2xl font-bold">{residueStats?.failedTests || 0}</p>
                         <p className="text-sm text-muted-foreground">Exceed MRL limits</p>
                       </div>
                     </div>
@@ -223,20 +244,28 @@ export default function ResidueMonitor() {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {mockResidueData.milkTests.map((test) => (
-                            <TableRow key={test.id} className="hover:bg-muted/30">
-                              <TableCell className="font-medium">{test.animalId}</TableCell>
-                              <TableCell>{new Date(test.testDate).toLocaleDateString()}</TableCell>
-                              <TableCell>{test.antibiotic}</TableCell>
-                              <TableCell>{test.mrlLimit}</TableCell>
-                              <TableCell>
-                                <span className={test.result === "WARNING" ? "text-warning-orange font-bold" : ""}>
-                                  {test.detectedLevel}
-                                </span>
+                          {milkTests.length === 0 ? (
+                            <TableRow>
+                              <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                                No milk residue tests recorded yet
                               </TableCell>
-                              <TableCell>{getResultBadge(test.result)}</TableCell>
                             </TableRow>
-                          ))}
+                          ) : (
+                            milkTests.map((test) => (
+                              <TableRow key={test.id} className="hover:bg-muted/30">
+                                <TableCell className="font-medium">{test.animal.species} #{test.animal.id.slice(-4)}</TableCell>
+                                <TableCell>{new Date(test.testDate).toLocaleDateString()}</TableCell>
+                                <TableCell>{test.antibiotic}</TableCell>
+                                <TableCell>{test.mrlLimit}</TableCell>
+                                <TableCell>
+                                  <span className={test.result === "WARNING" ? "text-warning-orange font-bold" : ""}>
+                                    {test.detectedLevel}
+                                  </span>
+                                </TableCell>
+                                <TableCell>{getResultBadge(test.result)}</TableCell>
+                              </TableRow>
+                            ))
+                          )}
                         </TableBody>
                       </Table>
                     </div>
@@ -256,20 +285,28 @@ export default function ResidueMonitor() {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {mockResidueData.meatTests.map((test) => (
-                            <TableRow key={test.id} className="hover:bg-muted/30">
-                              <TableCell className="font-medium">{test.animalId}</TableCell>
-                              <TableCell>{new Date(test.testDate).toLocaleDateString()}</TableCell>
-                              <TableCell>{test.antibiotic}</TableCell>
-                              <TableCell>{test.mrlLimit}</TableCell>
-                              <TableCell>
-                                <span className={test.result === "FAIL" ? "text-alert-red font-bold" : ""}>
-                                  {test.detectedLevel}
-                                </span>
+                          {meatTests.length === 0 ? (
+                            <TableRow>
+                              <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                                No meat residue tests recorded yet
                               </TableCell>
-                              <TableCell>{getResultBadge(test.result)}</TableCell>
                             </TableRow>
-                          ))}
+                          ) : (
+                            meatTests.map((test) => (
+                              <TableRow key={test.id} className="hover:bg-muted/30">
+                                <TableCell className="font-medium">{test.animal.species} #{test.animal.id.slice(-4)}</TableCell>
+                                <TableCell>{new Date(test.testDate).toLocaleDateString()}</TableCell>
+                                <TableCell>{test.antibiotic}</TableCell>
+                                <TableCell>{test.mrlLimit}</TableCell>
+                                <TableCell>
+                                  <span className={test.result === "FAIL" ? "text-alert-red font-bold" : ""}>
+                                    {test.detectedLevel}
+                                  </span>
+                                </TableCell>
+                                <TableCell>{getResultBadge(test.result)}</TableCell>
+                              </TableRow>
+                            ))
+                          )}
                         </TableBody>
                       </Table>
                     </div>

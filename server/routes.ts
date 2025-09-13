@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { hashPassword, comparePassword, signToken, requireAuth } from "./auth";
 import { getAIRecommendations } from "./ai-service";
-import { insertUserSchema, insertAnimalSchema, insertDrugSchema, insertTreatmentSchema } from "@shared/schema";
+import { insertUserSchema, insertAnimalSchema, insertDrugSchema, insertTreatmentSchema, insertResidueTestSchema, insertMrlStandardSchema } from "@shared/schema";
 import { ZodError } from "zod";
 
 function handleError(res: Response, error: any) {
@@ -193,11 +193,126 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Residue test routes
+  app.get("/api/residue-tests", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["STAFF", "VETERINARIAN", "MANAGER"])(req as any);
+      const residueTests = await storage.getResidueTests();
+      res.json(residueTests);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  app.get("/api/residue-tests/:id", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["STAFF", "VETERINARIAN", "MANAGER"])(req as any);
+      const residueTest = await storage.getResidueTest(req.params.id);
+      if (!residueTest) {
+        return res.status(404).json({ error: "Residue test not found" });
+      }
+      res.json(residueTest);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  app.post("/api/residue-tests", async (req: Request, res: Response) => {
+    try {
+      const user = await requireAuth(["STAFF", "VETERINARIAN", "MANAGER"])(req as any);
+      const residueTestData = insertResidueTestSchema.parse(req.body);
+      
+      const residueTest = await storage.createResidueTest({
+        ...residueTestData,
+        testedById: user.id,
+      });
+      
+      res.status(201).json(residueTest);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  app.put("/api/residue-tests/:id", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["STAFF", "VETERINARIAN", "MANAGER"])(req as any);
+      const residueTestData = insertResidueTestSchema.partial().parse(req.body);
+      const residueTest = await storage.updateResidueTest(req.params.id, residueTestData);
+      res.json(residueTest);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  app.delete("/api/residue-tests/:id", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["MANAGER"])(req as any);
+      await storage.deleteResidueTest(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // MRL standards routes
+  app.get("/api/mrl-standards", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["STAFF", "VETERINARIAN", "MANAGER"])(req as any);
+      const mrlStandards = await storage.getMrlStandards();
+      res.json(mrlStandards);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  app.post("/api/mrl-standards", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["MANAGER"])(req as any);
+      const mrlStandardData = insertMrlStandardSchema.parse(req.body);
+      const mrlStandard = await storage.createMrlStandard(mrlStandardData);
+      res.status(201).json(mrlStandard);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  app.put("/api/mrl-standards/:id", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["MANAGER"])(req as any);
+      const mrlStandardData = insertMrlStandardSchema.partial().parse(req.body);
+      const mrlStandard = await storage.updateMrlStandard(req.params.id, mrlStandardData);
+      res.json(mrlStandard);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  app.delete("/api/mrl-standards/:id", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["MANAGER"])(req as any);
+      await storage.deleteMrlStandard(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
   // Stats route
   app.get("/api/stats", async (req: Request, res: Response) => {
     try {
       const stats = await storage.getStats();
       res.json(stats);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Residue stats route
+  app.get("/api/residue-stats", async (req: Request, res: Response) => {
+    try {
+      await requireAuth(["STAFF", "VETERINARIAN", "MANAGER"])(req as any);
+      const residueStats = await storage.getResidueStats();
+      res.json(residueStats);
     } catch (error) {
       handleError(res, error);
     }

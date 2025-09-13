@@ -1,6 +1,6 @@
-import { users, animals, drugs, treatments, type User, type InsertUser, type Animal, type InsertAnimal, type Drug, type InsertDrug, type Treatment, type InsertTreatment, type TreatmentWithRelations, type AnimalWithTreatments } from "@shared/schema";
+import { users, animals, drugs, treatments, residueTests, mrlStandards, type User, type InsertUser, type Animal, type InsertAnimal, type Drug, type InsertDrug, type Treatment, type InsertTreatment, type TreatmentWithRelations, type AnimalWithTreatments, type ResidueTest, type InsertResidueTest, type ResidueTestWithRelations, type MrlStandard, type InsertMrlStandard } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and, sql } from "drizzle-orm";
 
 export interface IStorage {
   // User methods
@@ -29,12 +29,36 @@ export interface IStorage {
   updateTreatment(id: string, treatment: Partial<InsertTreatment>): Promise<TreatmentWithRelations>;
   deleteTreatment(id: string): Promise<void>;
 
+  // Residue test methods
+  getResidueTests(): Promise<ResidueTestWithRelations[]>;
+  getResidueTest(id: string): Promise<ResidueTestWithRelations | undefined>;
+  createResidueTest(residueTest: InsertResidueTest): Promise<ResidueTestWithRelations>;
+  updateResidueTest(id: string, residueTest: Partial<InsertResidueTest>): Promise<ResidueTestWithRelations>;
+  deleteResidueTest(id: string): Promise<void>;
+
+  // MRL standards methods
+  getMrlStandards(): Promise<MrlStandard[]>;
+  getMrlStandard(id: string): Promise<MrlStandard | undefined>;
+  createMrlStandard(mrlStandard: InsertMrlStandard): Promise<MrlStandard>;
+  updateMrlStandard(id: string, mrlStandard: Partial<InsertMrlStandard>): Promise<MrlStandard>;
+  deleteMrlStandard(id: string): Promise<void>;
+
   // Stats methods
   getStats(): Promise<{
     totalAnimals: number;
     activeTreatments: number;
     withdrawalAlerts: number;
     complianceScore: number;
+  }>;
+
+  // Residue monitoring stats
+  getResidueStats(): Promise<{
+    milkCompliance: number;
+    meatCompliance: number;
+    totalTests: number;
+    passedTests: number;
+    warningTests: number;
+    failedTests: number;
   }>;
 }
 
@@ -215,6 +239,134 @@ export class DatabaseStorage implements IStorage {
       activeTreatments: activeTreatments.length,
       withdrawalAlerts: endingSoon.length,
       complianceScore: 94, // This would be calculated based on actual compliance metrics
+    };
+  }
+
+  async getResidueTests(): Promise<ResidueTestWithRelations[]> {
+    const results = await db.query.residueTests.findMany({
+      with: {
+        animal: true,
+        treatment: true,
+        testedBy: true,
+      },
+      orderBy: desc(residueTests.testDate),
+    });
+    return results as ResidueTestWithRelations[];
+  }
+
+  async getResidueTest(id: string): Promise<ResidueTestWithRelations | undefined> {
+    const residueTest = await db.query.residueTests.findFirst({
+      where: eq(residueTests.id, id),
+      with: {
+        animal: true,
+        treatment: true,
+        testedBy: true,
+      },
+    });
+    return residueTest as ResidueTestWithRelations | undefined;
+  }
+
+  async createResidueTest(insertResidueTest: InsertResidueTest): Promise<ResidueTestWithRelations> {
+    const [residueTest] = await db
+      .insert(residueTests)
+      .values(insertResidueTest)
+      .returning();
+
+    const residueTestWithRelations = await db.query.residueTests.findFirst({
+      where: eq(residueTests.id, residueTest.id),
+      with: {
+        animal: true,
+        treatment: true,
+        testedBy: true,
+      },
+    });
+
+    return residueTestWithRelations as ResidueTestWithRelations;
+  }
+
+  async updateResidueTest(id: string, updateResidueTest: Partial<InsertResidueTest>): Promise<ResidueTestWithRelations> {
+    const [residueTest] = await db
+      .update(residueTests)
+      .set(updateResidueTest)
+      .where(eq(residueTests.id, id))
+      .returning();
+
+    const residueTestWithRelations = await db.query.residueTests.findFirst({
+      where: eq(residueTests.id, residueTest.id),
+      with: {
+        animal: true,
+        treatment: true,
+        testedBy: true,
+      },
+    });
+
+    return residueTestWithRelations as ResidueTestWithRelations;
+  }
+
+  async deleteResidueTest(id: string): Promise<void> {
+    await db.delete(residueTests).where(eq(residueTests.id, id));
+  }
+
+  async getMrlStandards(): Promise<MrlStandard[]> {
+    return await db.select().from(mrlStandards).orderBy(mrlStandards.antibiotic, mrlStandards.testType);
+  }
+
+  async getMrlStandard(id: string): Promise<MrlStandard | undefined> {
+    const [mrlStandard] = await db.select().from(mrlStandards).where(eq(mrlStandards.id, id));
+    return mrlStandard || undefined;
+  }
+
+  async createMrlStandard(insertMrlStandard: InsertMrlStandard): Promise<MrlStandard> {
+    const [mrlStandard] = await db
+      .insert(mrlStandards)
+      .values(insertMrlStandard)
+      .returning();
+    return mrlStandard;
+  }
+
+  async updateMrlStandard(id: string, updateMrlStandard: Partial<InsertMrlStandard>): Promise<MrlStandard> {
+    const [mrlStandard] = await db
+      .update(mrlStandards)
+      .set({
+        ...updateMrlStandard,
+        updatedAt: new Date(),
+      })
+      .where(eq(mrlStandards.id, id))
+      .returning();
+    return mrlStandard;
+  }
+
+  async deleteMrlStandard(id: string): Promise<void> {
+    await db.delete(mrlStandards).where(eq(mrlStandards.id, id));
+  }
+
+  async getResidueStats(): Promise<{
+    milkCompliance: number;
+    meatCompliance: number;
+    totalTests: number;
+    passedTests: number;
+    warningTests: number;
+    failedTests: number;
+  }> {
+    const allTests = await db.select().from(residueTests);
+    
+    const milkTests = allTests.filter(t => t.testType === 'MILK');
+    const meatTests = allTests.filter(t => t.testType === 'MEAT');
+    
+    const milkPassed = milkTests.filter(t => t.result === 'PASS').length;
+    const meatPassed = meatTests.filter(t => t.result === 'PASS').length;
+    
+    const passedTests = allTests.filter(t => t.result === 'PASS').length;
+    const warningTests = allTests.filter(t => t.result === 'WARNING').length;
+    const failedTests = allTests.filter(t => t.result === 'FAIL').length;
+
+    return {
+      milkCompliance: milkTests.length > 0 ? (milkPassed / milkTests.length) * 100 : 100,
+      meatCompliance: meatTests.length > 0 ? (meatPassed / meatTests.length) * 100 : 100,
+      totalTests: allTests.length,
+      passedTests,
+      warningTests,
+      failedTests,
     };
   }
 }
