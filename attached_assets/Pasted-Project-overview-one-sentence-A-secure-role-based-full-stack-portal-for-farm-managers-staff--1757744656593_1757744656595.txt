@@ -1,0 +1,871 @@
+Project overview (one-sentence)
+
+A secure, role-based full-stack portal for farm managers, staff, and veterinarians to log antimicrobial treatments, track withdrawal periods and compliance with Maximum Residue Limits (MRL), with AI-assisted drug recommendation.
+
+Tech stack & high-level requirements (quick)
+
+Frontend: Next.js 14+ App Router (JavaScript), React, Tailwind CSS, shadcn UI (component primitives), Prisma Client
+
+Backend: Next.js App Router API Route Handlers (serverless), PostgreSQL (production-ready), Prisma ORM
+
+Auth: JWT tokens, bcrypt password hashing
+
+AI Microservice: Flask (Python), POST /recommend — rule-based recommendations
+
+Deployment: Next.js on Vercel, Flask on Render
+
+Database: PostgreSQL (use DATABASE_URL), Prisma migrations
+
+Role constants: MANAGER, STAFF, VETERINARIAN
+
+Withdrawal logic: withdrawalEndDate = treatmentDate + drug.milkWithdrawalHours (in hours). For meat withdrawal days, store meatWithdrawalDays for reference (optional meat computations can be added).
+
+Seed: initial mock data for users, animals, drugs, treatments.
+
+Repo structure (recommended)
+livestock-portal/
+├─ package.json
+├─ prisma/
+│  ├─ schema.prisma
+│  └─ seed.js
+├─ next.config.js
+├─ tailwind.config.js
+├─ postcss.config.js
+├─ .env.example
+├─ app/                      # Next.js App Router
+│  ├─ layout.js
+│  ├─ globals.css
+│  ├─ page.js                # Dashboard
+│  ├─ (auth)/
+│  │  ├─ login/page.js
+│  │  └─ register/page.js
+│  ├─ animals/
+│  │  ├─ page.js
+│  │  └─ [id]/page.js
+│  ├─ treatments/
+│  │  ├─ page.js
+│  │  └─ new/page.js
+│  └─ components/
+│     ├─ Navbar.js
+│     ├─ ProtectedRoute.js
+│     └─ ... (UI components)
+├─ lib/
+│  ├─ prisma.js
+│  └─ auth.js
+├─ app/api/
+│  ├─ auth/
+│  │  ├─ register/route.js
+│  │  └─ login/route.js
+│  ├─ animals/
+│  │  ├─ route.js
+│  │  └─ [id]/route.js
+│  ├─ drugs/
+│  │  ├─ route.js
+│  │  └─ [id]/route.js
+│  ├─ treatments/
+│  │  ├─ route.js
+│  │  └─ [id]/route.js
+│  └─ ai/
+│     └─ recommend/route.js
+├─ flask-ai/
+│  ├─ app.py
+│  └─ requirements.txt
+└─ scripts/
+   └─ deploy-readme.md
+
+Prisma schema (prisma/schema.prisma)
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  role      Role
+  createdAt DateTime @default(now())
+  treatments Treatment[] @relation("AdministeredBy")
+}
+
+model Animal {
+  id          String    @id @default(uuid())
+  species     String
+  dateOfBirth DateTime?
+  breed       String?
+  treatments  Treatment[]
+  createdAt   DateTime  @default(now())
+}
+
+model Drug {
+  id                String   @id @default(uuid())
+  name              String
+  milkWithdrawalHours Int     @default(0)
+  meatWithdrawalDays Int     @default(0)
+  createdAt         DateTime  @default(now())
+  treatments        Treatment[]
+}
+
+model Treatment {
+  id              String   @id @default(uuid())
+  animal          Animal   @relation(fields: [animalId], references: [id])
+  animalId        String
+  drug            Drug     @relation(fields: [drugId], references: [id])
+  drugId          String
+  administeredBy  User     @relation("AdministeredBy", fields: [administeredById], references: [id])
+  administeredById String
+  diagnosis       String
+  dosage          String
+  treatmentDate   DateTime @default(now())
+  withdrawalEndDate DateTime
+  createdAt       DateTime @default(now())
+}
+enum Role {
+  MANAGER
+  STAFF
+  VETERINARIAN
+}
+
+Environment variables (.env.example)
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DATABASE
+JWT_SECRET=replace_with_a_strong_secret
+NEXT_PUBLIC_API_URL=https://your-nextjs-site.vercel.app
+AI_SERVICE_URL=https://your-flask-service.onrender.com
+NODE_ENV=development
+
+Prisma client helper (lib/prisma.js)
+import { PrismaClient } from "@prisma/client";
+
+let prisma;
+
+if (!global.prisma) {
+  global.prisma = new PrismaClient();
+}
+prisma = global.prisma;
+
+export default prisma;
+
+Auth helper (lib/auth.js)
+import jwt from "jsonwebtoken";
+import bcrypt from "bcrypt";
+import prisma from "./prisma";
+
+const JWT_SECRET = process.env.JWT_SECRET;
+
+export async function hashPassword(password) {
+  const salt = await bcrypt.genSalt(10);
+  return bcrypt.hash(password, salt);
+}
+
+export async function comparePassword(password, hash) {
+  return bcrypt.compare(password, hash);
+}
+
+export function signToken(payload) {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
+}
+
+export function verifyToken(token) {
+  return jwt.verify(token, JWT_SECRET);
+}
+
+// Middleware helper for API routes - use inside handlers
+export async function getUserFromAuthHeader(req) {
+  const auth = req.headers.get ? req.headers.get("authorization") : req.headers.authorization;
+  if (!auth) return null;
+  const parts = auth.split(" ");
+  if (parts.length !== 2) return null;
+  const token = parts[1];
+  try {
+    const decoded = verifyToken(token);
+    const user = await prisma.user.findUnique({ where: { id: decoded.id }});
+    return user;
+  } catch (e) {
+    return null;
+  }
+}
+
+API routes — key examples (Next.js App Router handlers)
+
+All app/api route files are server-side route handlers (export GET, POST, PUT, DELETE where applicable). Use req.json() for body parsing (Next.js supports Request objects).
+
+app/api/auth/register/route.js
+import prisma from "../../../../lib/prisma";
+import { hashPassword, signToken } from "../../../../lib/auth";
+
+export async function POST(req) {
+  try {
+    const body = await req.json();
+    const { email, password, role } = body;
+    if (!email || !password || !role) {
+      return new Response(JSON.stringify({ error: "Missing fields" }), { status: 400 });
+    }
+    const existing = await prisma.user.findUnique({ where: { email }});
+    if (existing) {
+      return new Response(JSON.stringify({ error: "User exists" }), { status: 409 });
+    }
+    const hashed = await hashPassword(password);
+    const user = await prisma.user.create({ data: { email, password: hashed, role }});
+    const token = signToken({ id: user.id, role: user.role });
+    return new Response(JSON.stringify({ user: { id: user.id, email: user.email, role: user.role }, token }), { status: 201 });
+  } catch (err) {
+    return new Response(JSON.stringify({ error: err.message }), { status: 500 });
+  }
+}
+
+app/api/auth/login/route.js
+import prisma from "../../../../lib/prisma";
+import { comparePassword, signToken } from "../../../../lib/auth";
+
+export async function POST(req) {
+  try {
+    const { email, password } = await req.json();
+    const user = await prisma.user.findUnique({ where: { email }});
+    if (!user) return new Response(JSON.stringify({ error: "Invalid credentials" }), { status: 401 });
+    const ok = await comparePassword(password, user.password);
+    if (!ok) return new Response(JSON.stringify({ error: "Invalid credentials" }), { status: 401 });
+    const token = signToken({ id: user.id, role: user.role });
+    return new Response(JSON.stringify({ user: { id: user.id, email: user.email, role: user.role }, token }));
+  } catch (err) {
+    return new Response(JSON.stringify({ error: err.message }), { status: 500 });
+  }
+}
+
+Animals — app/api/animals/route.js
+import prisma from "../../../../lib/prisma";
+import { getUserFromAuthHeader } from "../../../../lib/auth";
+
+export async function GET(req) {
+  const animals = await prisma.animal.findMany({
+    include: { treatments: { include: { drug: true, administeredBy: true } } }
+  });
+  return new Response(JSON.stringify(animals));
+}
+
+export async function POST(req) {
+  const user = await getUserFromAuthHeader(req);
+  if (!user || user.role !== "MANAGER") return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 403 });
+  const { species, dateOfBirth, breed } = await req.json();
+  const animal = await prisma.animal.create({ data: { species, dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : null, breed }});
+  return new Response(JSON.stringify(animal), { status: 201 });
+}
+
+Animal detail & edit — app/api/animals/[id]/route.js
+import prisma from "../../../../../lib/prisma";
+import { getUserFromAuthHeader } from "../../../../../lib/auth";
+
+export async function GET(req, { params }) {
+  const { id } = params;
+  const animal = await prisma.animal.findUnique({
+    where: { id },
+    include: { treatments: { include: { drug: true, administeredBy: true } } }
+  });
+  if (!animal) return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+  return new Response(JSON.stringify(animal));
+}
+
+export async function PUT(req, { params }) {
+  const user = await getUserFromAuthHeader(req);
+  if (!user || user.role !== "MANAGER") return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 403 });
+  const { id } = params;
+  const data = await req.json();
+  const updated = await prisma.animal.update({ where: { id }, data });
+  return new Response(JSON.stringify(updated));
+}
+
+export async function DELETE(req, { params }) {
+  const user = await getUserFromAuthHeader(req);
+  if (!user || user.role !== "MANAGER") return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 403 });
+  const { id } = params;
+  await prisma.animal.delete({ where: { id } });
+  return new Response(null, { status: 204 });
+}
+
+Drugs routes — app/api/drugs/route.js and [id]/route.js
+// GET all drugs
+export async function GET(req) {
+  const drugs = await prisma.drug.findMany();
+  return new Response(JSON.stringify(drugs));
+}
+
+// POST (Manager only)
+export async function POST(req) {
+  const user = await getUserFromAuthHeader(req);
+  if (!user || user.role !== "MANAGER") return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 403 });
+  const { name, milkWithdrawalHours, meatWithdrawalDays } = await req.json();
+  const drug = await prisma.drug.create({ data: { name, milkWithdrawalHours: Number(milkWithdrawalHours || 0), meatWithdrawalDays: Number(meatWithdrawalDays || 0) }});
+  return new Response(JSON.stringify(drug), { status: 201 });
+}
+
+
+And manager-only PUT/DELETE similar to animals.
+
+Treatments routes — app/api/treatments/route.js
+// GET all treatments
+export async function GET() {
+  const treatments = await prisma.treatment.findMany({ include: { animal: true, drug: true, administeredBy: true }});
+  return new Response(JSON.stringify(treatments));
+}
+
+// POST new treatment (Staff & Vet allowed)
+export async function POST(req) {
+  const user = await getUserFromAuthHeader(req);
+  if (!user) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 403 });
+  if (!["STAFF", "VETERINARIAN", "MANAGER"].includes(user.role)) return new Response(JSON.stringify({ error: "Not allowed" }), { status: 403 });
+
+  const { animalId, drugId, diagnosis, dosage, treatmentDate } = await req.json();
+  const drug = await prisma.drug.findUnique({ where: { id: drugId }});
+  if (!drug) return new Response(JSON.stringify({ error: "Drug not found" }), { status: 404 });
+
+  const tDate = treatmentDate ? new Date(treatmentDate) : new Date();
+  // compute withdrawalEndDate = tDate + drug.milkWithdrawalHours (hours)
+  const withdrawalEnd = new Date(tDate.getTime() + (drug.milkWithdrawalHours || 0) * 3600 * 1000);
+
+  const treatment = await prisma.treatment.create({
+    data: {
+      animalId,
+      drugId,
+      administeredById: user.id,
+      diagnosis,
+      dosage,
+      treatmentDate: tDate,
+      withdrawalEndDate: withdrawalEnd
+    },
+    include: { animal: true, drug: true, administeredBy: true }
+  });
+
+  return new Response(JSON.stringify(treatment), { status: 201 });
+}
+
+
+And manager-only PUT and DELETE in app/api/treatments/[id]/route.js.
+
+AI proxy route — app/api/ai/recommend/route.js
+export async function POST(req) {
+  const { diagnosis } = await req.json();
+  const AI_URL = process.env.AI_SERVICE_URL;
+  try {
+    const resp = await fetch(`${AI_URL}/recommend`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ diagnosis })
+    });
+    const data = await resp.json();
+    return new Response(JSON.stringify(data));
+  } catch (err) {
+    return new Response(JSON.stringify({ error: err.message }), { status: 500 });
+  }
+}
+
+Frontend (Next.js App Router — JavaScript) — key pages & components
+
+Use Tailwind classes and shadcn UI primitives. Provide the important interactive flow: login/registration, dashboard with role-based views, add treatment page with AI recommendations, animal detail page showing "CLEAR" or "IN WITHDRAWAL" with countdown.
+
+app/layout.js
+import "./globals.css";
+import Navbar from "./components/Navbar";
+
+export const metadata = { title: "Livestock MRL & AMU Management Portal" };
+
+export default function RootLayout({ children }) {
+  return (
+    <html lang="en">
+      <body className="bg-gradient-to-b from-green-50 to-white min-h-screen">
+        <Navbar />
+        <main className="p-6 max-w-7xl mx-auto">{children}</main>
+      </body>
+    </html>
+  );
+}
+
+app/(auth)/register/page.js (signup with role)
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+export default function RegisterPage() {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState("STAFF");
+  const router = useRouter();
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const res = await fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, role })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      localStorage.setItem("token", data.token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+      router.push("/");
+    } else {
+      alert(data.error || "Registration failed");
+    }
+  }
+
+  return (
+    <div className="max-w-md mx-auto mt-20 card bg-white p-6 rounded-2xl shadow-lg">
+      <h2 className="text-2xl font-bold mb-4">Sign up</h2>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <input required value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" className="input w-full" />
+        <input required type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password" className="input w-full" />
+        <select value={role} onChange={e=>setRole(e.target.value)} className="select w-full">
+          <option value="MANAGER">Manager</option>
+          <option value="STAFF">Staff</option>
+          <option value="VETERINARIAN">Veterinarian</option>
+        </select>
+        <button className="btn btn-primary w-full bg-gradient-to-r from-green-500 to-emerald-400 text-white">Create account</button>
+      </form>
+    </div>
+  );
+}
+
+app/(auth)/login/page.js
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+export default function Login() {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const router = useRouter();
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      localStorage.setItem("token", data.token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+      router.push("/");
+    } else {
+      alert(data.error || "Login failed");
+    }
+  }
+
+  return (
+    <div className="max-w-md mx-auto mt-20 card bg-white p-6 rounded-2xl shadow-lg">
+      <h2 className="text-2xl font-bold mb-4">Login</h2>
+      <form onSubmit={handleLogin} className="space-y-4">
+        <input required value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" className="input w-full" />
+        <input required type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password" className="input w-full" />
+        <button className="btn btn-primary w-full bg-gradient-to-r from-green-500 to-emerald-400 text-white">Login</button>
+      </form>
+    </div>
+  );
+}
+
+app/page.js (Dashboard — role-based)
+"use client";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+
+export default function Dashboard() {
+  const [user, setUser] = useState(null);
+  const [animals, setAnimals] = useState([]);
+  const [treatments, setTreatments] = useState([]);
+
+  useEffect(() => {
+    const u = localStorage.getItem("user");
+    if (!u) {
+      window.location.href = "/(auth)/login";
+      return;
+    }
+    const parsed = JSON.parse(u);
+    setUser(parsed);
+    fetch("/api/animals").then(r=>r.json()).then(setAnimals);
+    fetch("/api/treatments").then(r=>r.json()).then(setTreatments);
+  }, []);
+
+  if (!user) return null;
+
+  const recentTreatments = treatments.slice().sort((a,b)=> new Date(b.treatmentDate) - new Date(a.treatmentDate)).slice(0,6);
+
+  return (
+    <div>
+      <h1 className="text-3xl font-bold mb-4">Welcome back, {user.email}</h1>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div className="p-4 rounded-xl bg-white shadow">
+          <h3 className="text-sm text-gray-500">Animals</h3>
+          <p className="text-2xl font-semibold">{animals.length}</p>
+        </div>
+        <div className="p-4 rounded-xl bg-white shadow">
+          <h3 className="text-sm text-gray-500">Treatments</h3>
+          <p className="text-2xl font-semibold">{treatments.length}</p>
+        </div>
+        <div className="p-4 rounded-xl bg-white shadow">
+          <h3 className="text-sm text-gray-500">Your role</h3>
+          <p className="text-2xl font-semibold">{user.role}</p>
+        </div>
+      </div>
+
+      <div className="mb-6">
+        <h2 className="text-xl font-bold">Recent Treatments</h2>
+        <div className="mt-3 space-y-3">
+          {recentTreatments.map(t => (
+            <div key={t.id} className="p-3 bg-white rounded-lg shadow flex justify-between items-center">
+              <div>
+                <div className="font-semibold">{t.diagnosis}</div>
+                <div className="text-sm text-gray-500">{t.drug?.name} — {new Date(t.treatmentDate).toLocaleString()}</div>
+              </div>
+              <div>
+                <Link href={`/animals/${t.animalId}`} className="btn btn-sm">Animal</Link>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex gap-3">
+        {user.role !== "VETERINARIAN" && (
+          <Link href="/treatments/new" className="btn bg-gradient-to-r from-green-500 to-emerald-400 text-white">Add Treatment</Link>
+        )}
+        <Link href="/animals" className="btn">View Animals</Link>
+      </div>
+    </div>
+  );
+}
+
+app/treatments/new/page.js (Add treatment with AI recommendation)
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+
+export default function NewTreatment() {
+  const [animals, setAnimals] = useState([]);
+  const [drugs, setDrugs] = useState([]);
+  const [animalId, setAnimalId] = useState("");
+  const [diagnosis, setDiagnosis] = useState("");
+  const [dosage, setDosage] = useState("");
+  const [aiRecommendations, setAiRecommendations] = useState([]);
+  const [selectedDrug, setSelectedDrug] = useState("");
+  const router = useRouter();
+
+  useEffect(()=> {
+    fetch("/api/animals").then(r=>r.json()).then(data=>{
+      setAnimals(data);
+      if (data[0]) setAnimalId(data[0].id);
+    });
+    fetch("/api/drugs").then(r=>r.json()).then(setDrugs);
+  },[]);
+
+  async function getAIRecommendations() {
+    const res = await fetch("/api/ai/recommend", { method: "POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ diagnosis })});
+    const data = await res.json();
+    setAiRecommendations(data || []);
+  }
+
+  async function handleSave(e) {
+    e.preventDefault();
+    const token = localStorage.getItem("token");
+    const res = await fetch("/api/treatments", {
+      method: "POST",
+      headers: { "Content-Type":"application/json", "Authorization": `Bearer ${token}` },
+      body: JSON.stringify({ animalId, drugId: selectedDrug, diagnosis, dosage })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      router.push("/");
+    } else {
+      alert(data.error || "Failed");
+    }
+  }
+
+  return (
+    <div className="max-w-3xl mx-auto card bg-white p-6 rounded-2xl shadow-lg">
+      <h2 className="text-2xl font-bold mb-4">Add Treatment</h2>
+      <form onSubmit={handleSave} className="space-y-4">
+        <select value={animalId} onChange={e=>setAnimalId(e.target.value)} className="select w-full">
+          {animals.map(a => <option key={a.id} value={a.id}>{a.species} — {a.breed || "Unknown"} ({a.id.slice(0,6)})</option>)}
+        </select>
+        <textarea required value={diagnosis} onChange={e=>setDiagnosis(e.target.value)} placeholder="Diagnosis / symptoms" className="textarea w-full" />
+        <button type="button" onClick={getAIRecommendations} className="btn">Get AI recommendations</button>
+
+        {aiRecommendations.length > 0 && (
+          <div className="p-3 bg-gray-50 rounded">
+            <h3 className="font-semibold">AI Recommendations</h3>
+            <div className="flex gap-2 mt-2 flex-wrap">
+              {aiRecommendations.map(r => (
+                <button type="button" key={r.id} onClick={()=>setSelectedDrug(r.id)} className={`px-3 py-1 rounded ${selectedDrug===r.id ? "bg-emerald-400 text-white" : "border"}`}>{r.name}</button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <select value={selectedDrug} onChange={e=>setSelectedDrug(e.target.value)} className="select w-full">
+          <option value="">-- choose drug (or from AI suggestions) --</option>
+          {drugs.map(d => <option key={d.id} value={d.id}>{d.name} (milk-hours: {d.milkWithdrawalHours})</option>)}
+        </select>
+
+        <input value={dosage} onChange={e=>setDosage(e.target.value)} placeholder="Dosage (e.g. 5 mg/kg)" className="input w-full" />
+        <div className="flex gap-2">
+          <button className="btn bg-gradient-to-r from-green-500 to-emerald-400 text-white">Save</button>
+          <button type="button" onClick={()=>{ setDiagnosis(""); setSelectedDrug(""); setDosage(""); }} className="btn">Clear</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+app/animals/[id]/page.js (Animal detail + withdrawal status)
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+
+export default function AnimalDetail({ params }) {
+  const [animal, setAnimal] = useState(null);
+  const id = params.id;
+  useEffect(()=> {
+    fetch(`/api/animals/${id}`).then(r=>r.json()).then(setAnimal);
+  }, [id]);
+
+  if (!animal) return <div>Loading...</div>;
+
+  const now = new Date();
+  const inWithdrawal = animal.treatments.some(t => new Date(t.withdrawalEndDate) > now);
+  const soonestEnd = animal.treatments.reduce((acc, t) => {
+    const end = new Date(t.withdrawalEndDate);
+    if (!acc || end > now && (!acc || end < acc)) return end;
+    return acc;
+  }, null);
+
+  return (
+    <div className="max-w-4xl mx-auto bg-white p-6 rounded-xl shadow">
+      <div className="flex items-center gap-4">
+        <div>
+          <img src="/farm-animal-placeholder.jpg" alt="animal" className="w-28 h-28 object-cover rounded" />
+        </div>
+        <div>
+          <h2 className="text-2xl font-bold">{animal.species} — {animal.breed}</h2>
+          <p className="text-sm text-gray-500">DOB: {animal.dateOfBirth ? new Date(animal.dateOfBirth).toLocaleDateString() : "Unknown"}</p>
+          <div className={`inline-block mt-2 px-3 py-1 rounded-full ${inWithdrawal ? "bg-red-100 text-red-700" : "bg-green-50 text-green-700"}`}>
+            {inWithdrawal ? `IN WITHDRAWAL (ends ${soonestEnd ? soonestEnd.toLocaleString() : ""})` : "CLEAR"}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-6">
+        <h3 className="font-semibold mb-3">Treatment history</h3>
+        <div className="space-y-3">
+          {animal.treatments.map(t => (
+            <div key={t.id} className="p-3 border rounded">
+              <div className="flex justify-between">
+                <div>
+                  <div className="font-semibold">{t.diagnosis}</div>
+                  <div className="text-sm text-gray-500">{t.drug.name} — {t.dosage}</div>
+                </div>
+                <div className="text-sm">{new Date(t.treatmentDate).toLocaleString()}</div>
+              </div>
+              <div className="text-xs text-gray-500 mt-2">Withdrawal ends: {new Date(t.withdrawalEndDate).toLocaleString()}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+Navbar & auth-guard helper (brief)
+
+Create a simple Navbar that reads user from localStorage and shows links. Provide simple ProtectedRoute client-side checks where needed; however, backend routes also enforce role-based access.
+
+Seed file (prisma/seed.js)
+const { PrismaClient } = require("@prisma/client");
+const bcrypt = require("bcrypt");
+const prisma = new PrismaClient();
+
+async function main() {
+  const salt = await bcrypt.genSalt(10);
+  const pass = await bcrypt.hash("password123", salt);
+
+  const manager = await prisma.user.create({ data: { email: "manager@farm.com", password: pass, role: "MANAGER" }});
+  const staff = await prisma.user.create({ data: { email: "staff@farm.com", password: pass, role: "STAFF" }});
+  const vet = await prisma.user.create({ data: { email: "vet@farm.com", password: pass, role: "VETERINARIAN" }});
+
+  const a1 = await prisma.animal.create({ data: { species: "Cow", breed: "Holstein", dateOfBirth: new Date("2020-03-01") }});
+  const a2 = await prisma.animal.create({ data: { species: "Sheep", breed: "Merino", dateOfBirth: new Date("2021-05-10") }});
+
+  const d1 = await prisma.drug.create({ data: { name: "Penicillin", milkWithdrawalHours: 48, meatWithdrawalDays: 7 }});
+  const d2 = await prisma.drug.create({ data: { name: "Oxytetracycline", milkWithdrawalHours: 72, meatWithdrawalDays: 10 }});
+
+  const t1Date = new Date();
+  const t1End = new Date(t1Date.getTime() + 48*3600*1000);
+
+  await prisma.treatment.create({
+    data: {
+      animalId: a1.id,
+      drugId: d1.id,
+      administeredById: vet.id,
+      diagnosis: "mastitis acute",
+      dosage: "5 ml IM",
+      treatmentDate: t1Date,
+      withdrawalEndDate: t1End
+    }
+  });
+
+  console.log("Seed complete");
+}
+
+main().catch(e => { console.error(e); process.exit(1) }).finally(() => prisma.$disconnect());
+
+
+Add "seed": "node prisma/seed.js" to package.json scripts.
+
+Flask AI microservice (rule-based) — flask-ai/app.py
+from flask import Flask, request, jsonify
+app = Flask(__name__)
+
+# Example rule-based mapping
+RULES = {
+    "mastitis": [
+        {"id": "drug-penicillin", "name": "Penicillin"},
+        {"id": "drug-ceph", "name": "Cephalosporin"}
+    ],
+    "respiratory": [
+        {"id": "drug-oxy", "name": "Oxytetracycline"},
+        {"id": "drug-tilm", "name": "Tilmicosin"}
+    ]
+}
+
+@app.route('/recommend', methods=['POST'])
+def recommend():
+    data = request.get_json() or {}
+    diagnosis = data.get("diagnosis", "").lower()
+    results = []
+    # naive matching
+    if "mastitis" in diagnosis:
+        results = RULES.get("mastitis", [])
+    elif "respiratory" in diagnosis or "cough" in diagnosis or "lung" in diagnosis:
+        results = RULES.get("respiratory", [])
+    else:
+        # fallback: return common safe options
+        results = [{"id": "drug-penicillin", "name": "Penicillin"}]
+    return jsonify(results)
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000)
+
+
+flask-ai/requirements.txt
+
+Flask==2.2.5
+gunicorn==20.1.0
+
+
+Deploy to Render: Create a Python web service, point to this repo's flask-ai folder, start command gunicorn app:app --bind 0.0.0.0:$PORT.
+
+Client → AI proxy flow
+
+Frontend calls /api/ai/recommend (Next.js serverless API).
+
+That proxy forwards to AI_SERVICE_URL (Flask on Render).
+
+Flask returns array of { id, name } candidates; frontend displays them.
+
+Security & production notes
+
+Use strong JWT_SECRET in production and TLS.
+
+Enforce server-side role checks for every modifying endpoint (we do in example).
+
+Rate-limit the AI endpoint if needed.
+
+For database connections on Vercel, use connection pooling or a serverless-friendly pooling layer (PgBouncer) to avoid too many connections.
+
+Consider refresh tokens for long sessions or rotating signing keys.
+
+Make sure to set NEXT_PUBLIC_API_URL properly for client usage if needed.
+
+Deployment (brief)
+
+Next.js (Vercel)
+
+Connect repo to Vercel.
+
+Set env vars in Vercel dashboard: DATABASE_URL, JWT_SECRET, AI_SERVICE_URL, NODE_ENV.
+
+Run npx prisma migrate deploy in Vercel build step (or run migrations / generate client before deploy).
+
+Build: next build.
+
+Flask (Render)
+
+Create a Web Service from repo (flask-ai).
+
+Set build command: pip install -r requirements.txt
+
+Start command: gunicorn app:app --bind 0.0.0.0:$PORT
+
+Set env if needed.
+
+Extra production touches (recommended)
+
+Add Prisma migrations and commit prisma/migrations.
+
+Add input validation on server routes (zod/yup or manual).
+
+Add server-side pagination for lists.
+
+Add export/reporting endpoints for regulators (CSV/PDF).
+
+Add audit logs for treatments (who changed what and when); you could add an AuditLog model.
+
+Add Sentry or similar for error tracking.
+
+Scripts (package.json excerpts)
+{
+  "name": "livestock-portal",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev --name init",
+    "seed": "node prisma/seed.js"
+  },
+  "dependencies": {
+    "next": "14.0.0",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "prisma": "^5.0.0",
+    "@prisma/client": "^5.0.0",
+    "bcrypt": "^5.0.1",
+    "jsonwebtoken": "^9.0.0"
+  }
+}
+
+Mock data & testing
+
+Seed provides manager/staff/vet users with password password123.
+
+Use the seed script to populate initial animals, drugs, and a treatment.
+
+Developer checklist (to make sure features are working)
+
+ Register/login with role selection, JWT returned and stored in localStorage.
+
+ Dashboard shows role-based summary and Add Treatment button for permitted roles.
+
+ Staff and Vet can POST /api/treatments, withdrawal date computed from drug's milkWithdrawalHours.
+
+ Manager-only CRUD secured for Animals/Drugs/Treatments (server-checked).
+
+ Animal detail page shows CLEAR or IN WITHDRAWAL and displays countdown/ends.
+
+ AI recommendations functional via /api/ai/recommend → Flask /recommend.
+
+ All buttons in UI wired to pages and actions (login/register, add treatment, view animal).
+
+ Initial mock data and seed script included
